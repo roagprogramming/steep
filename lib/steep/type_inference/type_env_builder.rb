@@ -54,9 +54,9 @@ module Steep
             end
 
             if @merge
-              env.merge(local_variable_types: local_variable_types)
+              env.merge(local_variable_types: local_variable_types, narrow_vars: annotations.narrow_vars)
             else
-              env.update(local_variable_types: local_variable_types)
+              env.update(local_variable_types: local_variable_types, narrow_vars: annotations.narrow_vars)
             end
           end
         end

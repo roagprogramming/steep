@@ -5,7 +5,8 @@ module Steep
         attr_reader :annotations
         attr_reader :factory
         attr_reader :context
-
+        attr_reader :narrow_vars
+        
         attr_reader :var_type_annotations
         attr_reader :const_type_annotations
         attr_reader :ivar_type_annotations
@@ -23,6 +24,7 @@ module Steep
           @annotations = annotations
           @factory = factory
           @context = context
+          @narrow_vars = Set.new #: Set[Symbol]
 
           @var_type_annotations = {}
           @method_type_annotations = {}
@@ -32,6 +34,8 @@ module Steep
 
           annotations.each do |annotation|
             case annotation
+            when NarrowVar
+              narrow_vars.add(annotation.name)
             when VarType
               var_type_annotations[annotation.name] = annotation
             when MethodType

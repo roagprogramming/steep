@@ -769,7 +769,7 @@ module Steep
       Pair.new(type: call.return_type, constr: self)
     end
 
-    def synthesize(node, hint: nil, condition: false)
+    def synthesize(node, hint: nil, condition: false, narrow: false)
       Steep.logger.tagged(-> { "synthesize:(#{node.location&.yield_self {|loc| loc.expression.to_s.split(/:/, 2).last } || "-"})" }) do
         Steep.logger.debug node.type
         case node.type
@@ -789,7 +789,7 @@ module Steep
                 end
               end
 
-              p = pair.constr.synthesize(last_node, hint: hint, condition: condition)
+              p = pair.constr.synthesize(last_node, hint: hint, condition: condition, narrow: narrow)
               last_pair = pair + p
               last_pair.constr.add_typing(node, type: last_pair.type, constr: last_pair.constr)
             else
@@ -821,7 +821,9 @@ module Steep
               end
 
               if rhs
-                rhs_type, rhs_constr, _ = synthesize(rhs, hint: hint).to_ary
+                narrow_rhs = context.type_env.narrow_vars.include?(name)
+                rhs_type, rhs_constr, _ = synthesize(rhs, hint: hint, narrow: narrow_rhs).to_ary
+
 
                 constr = rhs_constr.update_type_env do |type_env|
                   var_type = rhs_type
@@ -1440,7 +1442,7 @@ module Steep
 
         when :int
           yield_self do
-            literal_type = test_literal_type(node.children[0], hint)
+            literal_type = test_literal_type(node.children[0], hint, narrow: narrow)
 
             if literal_type
               add_typing(node, type: literal_type)
@@ -1451,7 +1453,7 @@ module Steep
 
         when :sym
           yield_self do
-            literal_type = test_literal_type(node.children[0], hint)
+            literal_type = test_literal_type(node.children[0], hint, narrow: narrow)
 
             if literal_type
               add_typing(node, type: literal_type)
@@ -1462,7 +1464,7 @@ module Steep
 
         when :str
           yield_self do
-            literal_type = test_literal_type(node.children[0], hint)
+            literal_type = test_literal_type(node.children[0], hint, narrow: narrow)
 
             if literal_type
               add_typing(node, type: literal_type)
@@ -1473,8 +1475,9 @@ module Steep
 
         when :true, :false
           ty = node.type == :true ? AST::Types::Literal.new(value: true) : AST::Types::Literal.new(value: false)
-
           case
+          when narrow
+            add_typing(node, type: ty)
           when hint && check_relation(sub_type: ty, super_type: hint).success? && !hint.is_a?(AST::Types::Any) && !hint.is_a?(AST::Types::Top)
             add_typing(node, type: unwrap(hint))
           when condition
@@ -1486,6 +1489,19 @@ module Steep
         when :hash, :kwargs
           # :kwargs happens for method calls with keyword argument, but the method doesn't have keyword params.
           # Conversion from kwargs to hash happens, and this when-clause is to support it.
+          if narrow && node.type == :hash
+            record_hint = hint if hint.is_a?(AST::Types::Record)
+
+            if pair = with_child_typing.type_hash_record(
+              node,
+              record_hint,
+              narrow: narrow
+            )
+              return pair.with(constr: pair.constr.save_typing)
+            end
+          end
+
+
           type_hash(node, hint: hint).tap do |pair|
             if pair.type == AST::Builtin::Hash.instance_type(fill_untyped: true)
               case hint
@@ -1765,6 +1781,17 @@ module Steep
           end
 
         when :array
+          if narrow && node.children.none? { |child| child.type == :splat }
+            tuple_hint = hint if hint.is_a?(AST::Types::Tuple)
+
+            if pair = with_child_typing.try_tuple_type(
+              node,
+              tuple_hint,
+              narrow: narrow
+            )
+              return pair.with(constr: pair.constr.save_typing)
+            end
+          end
           yield_self do
             if node.children.empty?
               if hint
@@ -1948,7 +1975,7 @@ module Steep
                   .update_type_env { truthy.env }
                   .for_branch(true_clause)
                   .tap {|constr| typing.cursor_context.set_node_context(true_clause, constr.context) }
-                  .synthesize(true_clause, hint: hint)
+                  .synthesize(true_clause, hint: hint, narrow: narrow)
             end
 
             if false_clause
@@ -1957,7 +1984,7 @@ module Steep
                   .update_type_env { falsy.env }
                   .for_branch(false_clause)
                   .tap {|constr| typing.cursor_context.set_node_context(false_clause, constr.context) }
-                  .synthesize(false_clause, hint: hint)
+                  .synthesize(false_clause, hint: hint, narrow: narrow)
             end
 
             constr = constr.update_type_env do |env|
@@ -5099,7 +5126,8 @@ module Steep
       end
     end
 
-    def test_literal_type(literal, hint)
+    def test_literal_type(literal, hint, narrow: false)
+      return AST::Types::Literal.new(value: literal) if narrow
       if hint
         case hint
         when AST::Types::Any
@@ -5148,7 +5176,7 @@ module Steep
       synthesize(node, hint: hint)
     end
 
-    def try_tuple_type(array_node, hint)
+    def try_tuple_type(array_node, hint, narrow: false)
       raise unless array_node.type == :array
 
       constr = self #: TypeConstruction
@@ -5174,7 +5202,7 @@ module Steep
               hint.types[index]
             end
 
-          type, constr = constr.synthesize(child, hint: child_hint)
+          type, constr = constr.synthesize(child, hint: child_hint, narrow: narrow)
           element_types << type
         end
       end
@@ -5292,7 +5320,7 @@ module Steep
       constr.add_typing(node, type: AST::Builtin::Array.instance_type(element_type))
     end
 
-    def type_hash_record(hash_node, record_type)
+    def type_hash_record(hash_node, record_type, narrow: false)
       raise unless hash_node.type == :hash || hash_node.type == :kwargs
 
       constr = self #: TypeConstruction
@@ -5324,7 +5352,7 @@ module Steep
 
             _, constr = constr.synthesize(key_node, hint: AST::Types::Literal.new(value: key))
 
-            value_type, constr = constr.synthesize(value_node, hint: hints[key])
+            value_type, constr = constr.synthesize(value_node, hint: hints[key], narrow: narrow)
 
             if hints.key?(key)
               hint_type = hints.fetch(key)
@@ -5334,7 +5362,7 @@ module Steep
               when hint_type.is_a?(AST::Types::Var)
                 value_type = value_type
               end
-            else
+            elsif record_type || !narrow
               typing.add_error(
                 Diagnostic::Ruby::UnknownRecordKey.new(key: key, node: key_node)
               )

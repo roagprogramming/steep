@@ -50,6 +50,16 @@ module Steep
       class InstanceType < Typed; end
       class ModuleType < Typed; end
       class BreakType < Typed; end
+      class NarrowVar
+        include Located
+
+        attr_reader :name
+
+        def initialize(name:, location:)
+          @name = name
+          @location = location
+        end
+      end
 
       class MethodType < Named; end
       class VarType < Named; end

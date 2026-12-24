@@ -72,13 +72,25 @@ module Steep
     def keyword_subject_type(keyword, name)
       /@type\s+#{keyword}\s+(?<name>#{name})#{COLON}#{TYPE}/
     end
-
+    
     def keyword_and_type(keyword)
       /@type\s+#{keyword}#{COLON}#{TYPE}/
     end
 
+    def narrow_inference(name)
+      /@narrow\s+var\s+(?<name>#{name})/
+    end
+
     def parse(src, location:)
       case src
+      when narrow_inference(VAR_NAME)
+        Regexp.last_match.yield_self do |match|
+          match or raise
+          name = match[:name] or raise
+
+          AST::Annotation::NarrowVar.new(name: name.to_sym,
+                                       location: location)
+        end
       when keyword_subject_type("var", VAR_NAME)
         Regexp.last_match.yield_self do |match|
           match or raise

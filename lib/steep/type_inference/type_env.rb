@@ -3,6 +3,7 @@ module Steep
     class TypeEnv
       include NodeHelper
 
+      attr_reader :narrow_vars
       attr_reader :local_variable_types
       attr_reader :instance_variable_types, :global_types, :constant_types
       attr_reader :constant_env
@@ -39,29 +40,36 @@ module Steep
         "{ #{array.join(", ")} }"
       end
 
-      def initialize(constant_env, local_variable_types: {}, instance_variable_types: {}, global_types: {}, constant_types: {}, pure_method_calls: {})
+      def initialize(constant_env, local_variable_types: {}, instance_variable_types: {}, global_types: {}, constant_types: {}, pure_method_calls: {}, narrow_vars: Set.new)
         @constant_env = constant_env
         @local_variable_types = local_variable_types
         @instance_variable_types = instance_variable_types
         @global_types = global_types
         @constant_types = constant_types
         @pure_method_calls = pure_method_calls
+        @narrow_vars = narrow_vars
 
         @pure_node_descendants = {}
       end
 
-      def update(local_variable_types: self.local_variable_types, instance_variable_types: self.instance_variable_types, global_types: self.global_types, constant_types: self.constant_types, pure_method_calls: self.pure_method_calls)
+      def update(local_variable_types: self.local_variable_types, instance_variable_types: self.instance_variable_types, global_types: self.global_types, constant_types: self.constant_types, pure_method_calls: self.pure_method_calls, narrow_vars: self.narrow_vars)
         TypeEnv.new(
           constant_env,
           local_variable_types: local_variable_types,
           instance_variable_types: instance_variable_types,
           global_types: global_types,
           constant_types: constant_types,
-          pure_method_calls: pure_method_calls
+          pure_method_calls: pure_method_calls,
+          narrow_vars: narrow_vars,
         )
       end
 
-      def merge(local_variable_types: {}, instance_variable_types: {}, global_types: {}, constant_types: {}, pure_method_calls: {})
+      def merge(local_variable_types: {}, instance_variable_types: {}, global_types: {}, constant_types: {}, pure_method_calls: {}, narrow_vars: nil)
+        if narrow_vars && !narrow_vars.empty?
+          narrow_vars = self.narrow_vars | narrow_vars
+        else
+          narrow_vars = self.narrow_vars
+        end
         local_variable_types = self.local_variable_types.merge(local_variable_types)
         instance_variable_types = self.instance_variable_types.merge(instance_variable_types)
         global_types = self.global_types.merge(global_types)
@@ -74,7 +82,8 @@ module Steep
           instance_variable_types: instance_variable_types,
           global_types:  global_types,
           constant_types: constant_types,
-          pure_method_calls: pure_method_calls
+          pure_method_calls: pure_method_calls,
+          narrow_vars: narrow_vars,
         )
       end
 
